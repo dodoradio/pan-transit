@@ -1,0 +1,79 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - '[0-9]+.[0-9]+'
+      - '[0-9]+.[0-9]+.[0-9]+'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    outputs:
+      rpm: ${{ steps.package.outputs.rpm }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends make rpm gettext qttools5-dev-tools xz-utils
+
+      - name: Check versions and build RPM
+        id: package
+        run: |
+          spec=rpm/harbour-pan-transit.spec
+          version=$(rpmspec -q --rpms --qf '%{VERSION}' "$spec")
+          make_version=$(sed -nE 's/^VERSION[[:blank:]]*=[[:blank:]]*([^[:blank:]]+)[[:blank:]]*$/\1/p' Makefile)
+          app_version=$(sed -nE 's/^__version__ = "([^"]+)"$/\1/p' pan/__init__.py)
+          if [[ "$version" != "$make_version" || "$version" != "$app_version" ]]; then
+            printf '::error::Version mismatch (spec %s, Makefile %s, Python %s)\n' "$version" "$make_version" "$app_version"
+            exit 1
+          fi
+          if [[ "$GITHUB_REF_TYPE" == tag && "$GITHUB_REF_NAME" != "$version" ]]; then
+            printf '::error::Tag %s does not match package version %s\n' "$GITHUB_REF_NAME" "$version"
+            exit 1
+          fi
+
+          make rpm
+          release=$(rpmspec -q --rpms --qf '%{RELEASE}' "$spec")
+          expected="harbour-pan-transit-$version-$release.noarch"
+          rpm_file="$expected.rpm"
+          actual=$(rpm -qp --qf '%{NAME}-%{VERSION}-%{RELEASE}.%{ARCH}' "rpm/$rpm_file")
+          if [[ "$actual" != "$expected" ]]; then
+            printf '::error::Expected %s, got %s\n' "$expected" "$actual"
+            exit 1
+          fi
+          printf 'rpm=%s\n' "$rpm_file" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: pan-transit-rpm
+          path: rpm/${{ steps.package.outputs.rpm }}
+          if-no-files-found: error
+
+  draft:
+    needs: build
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: pan-transit-rpm
+
+      - name: Create draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RPM_FILE: ${{ needs.build.outputs.rpm }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" "./$RPM_FILE" \
+            --repo "$GITHUB_REPOSITORY" --verify-tag --draft --generate-notes \
+            --title "Pan Transit $GITHUB_REF_NAME"

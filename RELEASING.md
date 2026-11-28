@@ -1,6 +1,22 @@
 Releasing a New Version
 =======================
 
+## GitHub Actions
+
+Run **Release** from the fork's **Actions** tab to build the installable RPM.
+Download `pan-transit-rpm` from the completed run, then install and launch the
+`.noarch.rpm` on a Sailfish OS device.
+
+For a release, set the same version in `Makefile`, `pan/__init__.py`, and
+`rpm/harbour-pan-transit.spec`. Commit the release changes and push a matching
+bare version tag such as `1.2` or `1.2.1` to the fork. The tag must point to a
+commit containing the workflow. The build attaches the RPM to a draft GitHub
+Release. Review the release notes and publish the draft after device testing.
+Verify that the published release lists the intended `.noarch.rpm` and that
+Harpoon can find it when given the fork's repository URL.
+
+## Local release commands
+
 ```bash
 # Update translations.
 make pot
