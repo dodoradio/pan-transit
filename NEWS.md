@@ -1,3 +1,9 @@
+2026-11-28: Pan Transit 1.2.1
+=============================
+
+* Split London bus stop pairs into individual stops with stop letters in
+  search results, so each result opens the correct arrivals page.
+
 2018-06-12: Pan Transit 1.2
 ===========================
 

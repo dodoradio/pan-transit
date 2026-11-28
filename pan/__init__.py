@@ -17,7 +17,7 @@
 
 """Departures from public transportation stops."""
 
-__version__ = "1.2"
+__version__ = "1.2.1"
 
 try:
     import pyotherside
