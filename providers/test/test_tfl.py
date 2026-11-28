@@ -16,6 +16,7 @@
 # along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 import pan.test
+import urllib.parse
 
 
 class TestModule(pan.test.TestCase):
@@ -67,3 +68,65 @@ class TestModule(pan.test.TestCase):
             assert stop.name
             assert stop.x
             assert stop.y
+
+    def test_find_stops_expands_pairs(self, monkeypatch):
+        pair = "490G00007341"
+        east = "490007341E"
+        west = "490007341W"
+        tube = "940GZZLUMTC"
+
+        def match(id, name, modes):
+            return dict(id=id, name=name, modes=modes, lat=51.52, lon=-0.04)
+
+        def child(id, letter, lon):
+            return dict(id=id, commonName="Regents Canal", stopLetter=letter,
+                        stopType="NaptanPublicBusCoachTram", modes=["bus"],
+                        lat=51.52, lon=lon)
+
+        def get_json(url):
+            path = urllib.parse.urlsplit(url).path
+            if path.startswith("/StopPoint/Search"):
+                return dict(matches=[match(pair, "Regents Canal", ["bus"]),
+                                     match(east, "Regents Canal", ["bus"]),
+                                     match(tube, "Mornington Crescent", ["tube"])])
+            if path == "/StopPoint/{}/Arrivals".format(west):
+                return [dict(destinationName="Mile End", lineName="205",
+                             expectedArrival="2026-11-28T12:00:00Z")]
+            assert set(path.split("/")[-1].split(",")) == {pair, east}
+            # TfL can return just the parent even when a child ID was requested.
+            return dict(id=pair, stopType="NaptanOnstreetBusCoachStopPair",
+                        children=[child(east, "E", -0.03709),
+                                  child(west, "F", -0.03669)])
+
+        monkeypatch.setattr(pan.http, "get_json", get_json)
+        stops = self.provider.find_stops("regents canal", -0.04, 51.52)
+        assert [(stop["id"], stop["name"], stop["x"]) for stop in stops] == [
+            (east, "Regents Canal (E)", -0.03709),
+            (west, "Regents Canal (F)", -0.03669),
+            (tube, "Mornington Crescent", -0.04),
+        ]
+        departures = self.provider.find_departures([stops[1]["id"]])
+        assert [(item["stop"], item["line"]) for item in departures] == [(west, "205")]
+
+    def test_find_stops_expands_single_child_pair(self, monkeypatch):
+        query = "King's Cross Road / Pentonville Road"
+        pair = "490G000700"
+        child = "490010929L"
+
+        def get_json(url):
+            url = urllib.parse.urlsplit(url)
+            if url.path == "/StopPoint/Search":
+                assert urllib.parse.parse_qs(url.query)["query"] == [query]
+                return dict(matches=[dict(id=pair, name=query, modes=["bus"],
+                                          lat=51.53, lon=-0.12)])
+            assert url.path == "/StopPoint/" + pair
+            return [dict(id=pair, stopType="NaptanOnstreetBusCoachStopPair",
+                         children=[dict(id=child, commonName=query, stopLetter="L",
+                                        stopType="NaptanPublicBusCoachTram",
+                                        modes=["bus"], lat=51.53055, lon=-0.11791)])]
+
+        monkeypatch.setattr(pan.http, "get_json", get_json)
+        stops = self.provider.find_stops(query, -0.12, 51.53)
+        assert [(stop["id"], stop["name"]) for stop in stops] == [
+            (child, query + " (L)"),
+        ]

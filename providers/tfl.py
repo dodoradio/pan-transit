@@ -146,22 +146,38 @@ def find_nearby_stops(x, y):
 
 def find_stops(query, x, y):
     """Return a list of stops matching `query`."""
-    # XXX: We cannot seem to get a list of lines without
-    # needing to do separate API calls for each stop.
-    query = urllib.parse.quote(query)
-    path = "/StopPoint/Search/{}".format(query)
-    url = format_url(path, maxResults="50", includeHubs="false")
-    result = pan.http.get_json(url)
-    result = pan.AttrDict(result)
-    return [{
-        "color": get_stop_color(match.modes),
-        "description": get_stop_description(match),
-        "id": match.id,
-        "line_summary": "",
-        "name": match.name,
-        "x": float(match.lon),
-        "y": float(match.lat),
-    } for match in result.matches]
+    url = format_url("/StopPoint/Search", query=urllib.parse.quote(query, safe=""),
+                     maxResults="50", includeHubs="false")
+    matches = pan.AttrDict(pan.http.get_json(url)).matches
+    details = get_bus_stop_details(matches)
+    results = []
+    seen = set()
+    for match in matches:
+        stop = details.get(match.id, match)
+        if stop.get("stopType") == "NaptanOnstreetBusCoachStopPair":
+            stops = [child for child in stop.get("children", [])
+                     if child.stopType == "NaptanPublicBusCoachTram"]
+        else:
+            stops = [stop]
+
+        for stop in stops:
+            if stop.id in seen:
+                continue
+            seen.add(stop.id)
+            name = stop.get("commonName") or match.name
+            letter = stop.get("stopLetter")
+            if letter:
+                name = "{} ({})".format(name, letter)
+            results.append({
+                "color": get_stop_color(stop.get("modes") or match.modes),
+                "description": get_stop_description(match),
+                "id": stop.id,
+                "line_summary": "",
+                "name": name,
+                "x": float(stop.get("lon", match.lon)),
+                "y": float(stop.get("lat", match.lat)),
+            })
+    return results
 
 def format_url(path, **params):
     """Return API URL for `path` with `params`."""
@@ -169,6 +185,25 @@ def format_url(path, **params):
     params.update(PARAMS)
     params = "&".join("=".join(x) for x in params.items())
     return "?".join((url, params))
+
+def get_bus_stop_details(matches):
+    """Return details for bus and coach search matches and their children."""
+    ids = sorted({match.id for match in matches
+                  if "bus" in match.modes or "coach" in match.modes})
+    details = {}
+    # Larger lists can exceed TfL's URL length limit.
+    for start in range(0, len(ids), 20):
+        path = "/StopPoint/{}".format(",".join(ids[start:start + 20]))
+        stops = pan.http.get_json(format_url(path))
+        if isinstance(stops, dict):
+            stops = [stops]
+        for data in stops:
+            stop = pan.AttrDict(data)
+            details[stop.id] = stop
+            # A lookup for an individual stop can return its parent.
+            for child in stop.get("children", []):
+                details[child.id] = child
+    return details
 
 def get_line_summary(stop):
     """Return a list of lines that use `stop`."""
