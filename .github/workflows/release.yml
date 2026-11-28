@@ -5,6 +5,7 @@ on:
     tags:
       - '[0-9]+.[0-9]+'
       - '[0-9]+.[0-9]+.[0-9]+'
+      - 'v[0-9]+.[0-9]+.[0-9]+'
   workflow_dispatch:
 
 permissions:
@@ -36,7 +37,7 @@ jobs:
             printf '::error::Version mismatch (spec %s, Makefile %s, Python %s)\n' "$version" "$make_version" "$app_version"
             exit 1
           fi
-          if [[ "$GITHUB_REF_TYPE" == tag && "$GITHUB_REF_NAME" != "$version" ]]; then
+          if [[ "$GITHUB_REF_TYPE" == tag && "${GITHUB_REF_NAME#v}" != "$version" ]]; then
             printf '::error::Tag %s does not match package version %s\n' "$GITHUB_REF_NAME" "$version"
             exit 1
           fi
