@@ -130,3 +130,58 @@ class TestModule(pan.test.TestCase):
         assert [(stop["id"], stop["name"]) for stop in stops] == [
             (child, query + " (L)"),
         ]
+
+    def test_find_stops_expands_royal_london_hospital_cluster(self, monkeypatch):
+        name = "Royal London Hospital"
+        cluster = "490G000793"
+        children = [
+            dict(id=id, commonName=name, stopLetter=letter, modes=["bus"],
+                 stopType="NaptanPublicBusCoachTram", lat=51.52, lon=-0.06)
+            for id, letter in [("490009278H", "H"), ("490009278L", "L")]
+        ]
+
+        def get_json(url):
+            path = urllib.parse.urlsplit(url).path
+            if path == "/StopPoint/Search":
+                return dict(matches=[dict(id=cluster, name=name, modes=["bus"],
+                                          lat=51.52, lon=-0.06)])
+            assert path == "/StopPoint/" + cluster
+            return dict(id=cluster, stopType="NaptanOnstreetBusCoachStopCluster",
+                        children=children)
+
+        monkeypatch.setattr(pan.http, "get_json", get_json)
+        stops = self.provider.find_stops(name, -0.06, 51.52)
+        assert [(stop["id"], stop["name"]) for stop in stops] == [
+            ("490009278H", name + " (H)"),
+            ("490009278L", name + " (L)"),
+        ]
+
+    def test_find_stops_keeps_boarding_points_and_multimode_stations(self, monkeypatch):
+        def match(id, modes):
+            return dict(id=id, name=id, modes=modes, lat=51.52, lon=-0.06)
+
+        bus = dict(id="boarding-point", stopType="NaptanPublicBusCoachTram",
+                   stopLetter="A", modes=["bus"])
+        bay = dict(id="bay", commonName="Coach bay", stopType="NaptanCoachBay")
+        waypoint = dict(id="waypoint", stopType="NaptanBusWayPoint")
+        pair = dict(id="pair", stopType="NaptanOnstreetBusCoachStopPair",
+                    children=[waypoint, bus, bay])
+        group = dict(id="group", stopType="NaptanBusCoachStation", children=[pair])
+        station = dict(id="station", stopType="NaptanMetroStation", children=[pair])
+
+        def get_json(url):
+            path = urllib.parse.urlsplit(url).path
+            if path == "/StopPoint/Search":
+                return dict(matches=[match("boarding-point", ["bus"]),
+                                     match("group", ["bus"]),
+                                     match("waypoint", ["bus"]),
+                                     match("station", ["bus", "tube"])])
+            return [group, station]
+
+        monkeypatch.setattr(pan.http, "get_json", get_json)
+        stops = self.provider.find_stops("central", -0.06, 51.52)
+        assert [(stop["id"], stop["name"]) for stop in stops] == [
+            ("boarding-point", "boarding-point (A)"),
+            ("bay", "Coach bay"),
+            ("station", "station"),
+        ]

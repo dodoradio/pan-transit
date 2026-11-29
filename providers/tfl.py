@@ -70,6 +70,12 @@ PARAMS = {
     "app_key": "57d410a780f5bf0361430f742a1e5189",
 }
 
+BUS_BOARDING_TYPES = {
+    "NaptanCoachBay",
+    "NaptanCoachVariableBay",
+    "NaptanPublicBusCoachTram",
+}
+
 # Full list of stop types is available from the API. There's a lot of
 # stop types and they form a confusing hierarchy and not all of them
 # even work. Based on some experimentation, it seems the below short list
@@ -154,9 +160,11 @@ def find_stops(query, x, y):
     seen = set()
     for match in matches:
         stop = details.get(match.id, match)
-        if stop.get("stopType") == "NaptanOnstreetBusCoachStopPair":
-            stops = [child for child in stop.get("children", [])
-                     if child.stopType == "NaptanPublicBusCoachTram"]
+        stop_type = stop.get("stopType")
+        if (stop_type and stop_type not in BUS_BOARDING_TYPES
+                and match.modes and set(match.modes) <= {"bus", "coach"}):
+            stops = (child for child in iter_stop_points(stop)
+                     if child.get("stopType") in BUS_BOARDING_TYPES)
         else:
             stops = [stop]
 
@@ -198,11 +206,9 @@ def get_bus_stop_details(matches):
         if isinstance(stops, dict):
             stops = [stops]
         for data in stops:
-            stop = pan.AttrDict(data)
-            details[stop.id] = stop
             # A lookup for an individual stop can return its parent.
-            for child in stop.get("children", []):
-                details[child.id] = child
+            for stop in iter_stop_points(pan.AttrDict(data)):
+                details[stop.id] = stop
     return details
 
 def get_line_summary(stop):
@@ -223,6 +229,12 @@ def get_stop_description(stop):
     indicator = stop.get("indicator", "")
     if not indicator: return ", ".join(modes)
     return " · ".join((", ".join(modes), indicator))
+
+def iter_stop_points(stop):
+    """Yield a stop and its descendants in TfL's order."""
+    yield stop
+    for child in stop.get("children") or []:
+        yield from iter_stop_points(child)
 
 def parse_destination(destination):
     """Return `destination` with possible suffixes removed."""
