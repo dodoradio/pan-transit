@@ -1,3 +1,9 @@
+2026-11-29: Pan Transit 1.2.2
+=============================
+
+* Show individual boarding stops for London bus stop clusters and nested
+  groups, including Royal London Hospital.
+
 2026-11-28: Pan Transit 1.2.1
 =============================
 
